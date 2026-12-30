@@ -8,6 +8,7 @@ SHIP_COST = 6.0          # flat shipping guess
 CACHE = pathlib.Path("cache"); CACHE.mkdir(exist_ok=True)
 KEYFILE = "apikeys.txt"
 
+DEFAULT_SEEDS = ["lego star wars", "nikon lens", "dewalt 20v"]
 
 # ---------- key pool ----------
 class KeyPool:
@@ -187,7 +188,7 @@ def cmd_validate(args):
 # ---------- cli ----------
 def main():
     ap = argparse.ArgumentParser()
-    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub = ap.add_subparsers(dest="cmd")
 
     d = sub.add_parser("discover")
     d.add_argument("seeds", nargs="*")
@@ -200,13 +201,19 @@ def main():
     v = sub.add_parser("validate")
     v.add_argument("--top", type=int, default=15)
     v.add_argument("--days", type=int, default=90)
-    v.add_argument("--active", action="store_true", help="also fetch active count via Browse API")
+    v.add_argument("--active", action="store_true",
+                   help="also fetch active count via Browse API")
     v.set_defaults(func=cmd_validate)
 
-    args = ap.parse_args()
-    if args.cmd == "discover" and not args.seeds:
-        raw = input("Enter seed keywords (comma-separated): ")
-        args.seeds = [k.strip() for k in raw.split(",") if k.strip()]
+    argv = sys.argv[1:]
+    if not argv:
+        raw = input("Enter seed keywords (comma-separated, Enter for defaults): ")
+        seeds = [k.strip() for k in raw.split(",") if k.strip()]
+        if not seeds:
+            seeds = DEFAULT_SEEDS
+        argv = ["discover"] + seeds
+
+    args = ap.parse_args(argv)
     args.func(args)
 
 
