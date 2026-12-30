@@ -59,6 +59,9 @@ python main.py validate --top 15
 
 # Optionally add active listing counts from the eBay Browse API
 python main.py validate --top 15 --active
+
+# Testing all functionaliy
+python main.py discover "lego star wars" "lego technic" --days 90 --min-price 15 --min-sales 3
 ```
 
 With no seeds, `discover` prompts for comma-separated keywords.

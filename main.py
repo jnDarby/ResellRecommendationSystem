@@ -55,6 +55,12 @@ def stamp():
     return datetime.now().strftime("%Y%m%d_%H%M%S")
 
 
+def emit(df, path):
+    print(df.to_string(index=False))
+    df.to_csv(path, index=False)
+    print(f"\nSaved: {path}")
+
+
 def latest(prefix):
     files = sorted(OUT.glob(f"{prefix}_*.csv"))
     if not files:
@@ -150,6 +156,10 @@ def collect(seed, days=90, condition=None, min_price=15, pages=1):
 
 
 def rank(rows, min_sales=5):
+    cols = ["product", "units", "median_price", "revenue", "net_before_cost", "seed", "example"]
+    if not rows:
+        print("No sold rows returned; nothing to rank.")
+        return pd.DataFrame(columns=cols)
     df = pd.DataFrame(rows)
     df = df[~df["title"].str.contains(BAD)]
     df["product"] = df["title"].map(product_key)
@@ -160,8 +170,10 @@ def rank(rows, min_sales=5):
                                   example=("title", "first"),
                                   seed=("seed", "first")).reset_index()
     g = g[g["units"] >= min_sales].copy()
-    g["net_before_cost"] = (g["median_price"] * (1 - FEE_RATE) - SHIP_COST).round(2)
-    return g.sort_values(["units", "median_price"], ascending=False)
+    g["net_before_cost"] = g["median_price"] * (1 - FEE_RATE) - SHIP_COST
+    g["example"] = g["example"].str.slice(0, 50)
+    g = g.round({"median_price": 2, "revenue": 2, "net_before_cost": 2})
+    return g[cols].sort_values("revenue", ascending=False).reset_index(drop=True)
 
 
 def cmd_discover(args):
@@ -170,11 +182,7 @@ def cmd_discover(args):
         print(f"Collecting: {s}")
         rows += collect(s, days=args.days, condition=args.condition,
                         min_price=args.min_price)
-    ranked = rank(rows, args.min_sales)
-    path = OUT / f"discovered_{stamp()}.csv"
-    ranked.to_csv(path, index=False)
-    print(ranked.head(25).to_string(index=False))
-    print(f"\nSaved: {path}")
+    emit(rank(rows, args.min_sales), OUT / f"discovered_{stamp()}.csv")
 
 
 # ---------- validate ----------
@@ -187,20 +195,22 @@ def cmd_validate(args):
     for _, row in df.iterrows():
         t = comps("/v1/trends", q=row["product"], days=args.days)
         (OUT / f"trends_sample_{ts}.json").write_text(json.dumps(t, indent=2))
-        sold = t.get("sold_listings")
-        unsold = t.get("unsold_listings")
-        st = t.get("sell_through_pct")
-        rec = row.to_dict() | {"sold_listings": sold, "unsold_listings": unsold,
-                               "sell_through_pct": st}
+        st = t.get("sell_through_pct") or 0
+        rec = {
+            "product": row["product"],
+            "units": row["units"],
+            "median_price": row["median_price"],
+            "sell_through_pct": st,
+            "expected_revenue": row["units"] * row["median_price"] * st / 100,
+            "net_before_cost": row["net_before_cost"],
+            "example": row["example"],
+        }
         if args.active and ebay_pool.entries:
             rec["active_now"] = active_count(row["product"])
-        rec["score"] = round(max(row["net_before_cost"], 0) * ((st or 0) / 100), 2)
         out.append(rec)
-    res = pd.DataFrame(out).sort_values("score", ascending=False)
-    path = OUT / f"validated_{ts}.csv"
-    res.to_csv(path, index=False)
-    print(res.drop(columns=["example"]).to_string(index=False))
-    print(f"\nSaved: {path}")
+    res = pd.DataFrame(out).round({"expected_revenue": 2, "sell_through_pct": 1})
+    res = res.sort_values("expected_revenue", ascending=False).reset_index(drop=True)
+    emit(res, OUT / f"validated_{ts}.csv")
 
 
 # ---------- cli ----------
