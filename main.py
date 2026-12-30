@@ -1,4 +1,5 @@
 # main.py  -  pip install requests pandas
+from datetime import datetime
 import argparse, base64, hashlib, json, pathlib, re, sys, time
 import requests
 import pandas as pd
@@ -6,6 +7,7 @@ import pandas as pd
 FEE_RATE = 0.1325        # approx eBay final value fee; adjust per category
 SHIP_COST = 6.0          # flat shipping guess
 CACHE = pathlib.Path("cache"); CACHE.mkdir(exist_ok=True)
+OUT = pathlib.Path("runs"); OUT.mkdir(exist_ok=True)
 KEYFILE = "apikeys.txt"
 
 DEFAULT_SEEDS = ["lego star wars", "nikon lens", "dewalt 20v"]
@@ -48,6 +50,16 @@ class KeyPool:
 comps_pool = KeyPool("CompsAPI")
 ebay_pool = KeyPool("eBay")       # entries formatted client_id:client_secret
 
+# ---------- Output ----------
+def stamp():
+    return datetime.now().strftime("%Y%m%d_%H%M%S")
+
+
+def latest(prefix):
+    files = sorted(OUT.glob(f"{prefix}_*.csv"))
+    if not files:
+        raise FileNotFoundError(f"No {prefix}_*.csv in {OUT}/. Run 'discover' first.")
+    return files[-1]
 
 # ---------- CompsAPI ----------
 def cache_path(tag, params):
@@ -159,17 +171,22 @@ def cmd_discover(args):
         rows += collect(s, days=args.days, condition=args.condition,
                         min_price=args.min_price)
     ranked = rank(rows, args.min_sales)
-    ranked.to_csv("discovered.csv", index=False)
+    path = OUT / f"discovered_{stamp()}.csv"
+    ranked.to_csv(path, index=False)
     print(ranked.head(25).to_string(index=False))
+    print(f"\nSaved: {path}")
 
 
 # ---------- validate ----------
 def cmd_validate(args):
-    df = pd.read_csv("discovered.csv").head(args.top)
+    src = latest("discovered")
+    print(f"Reading: {src}")
+    df = pd.read_csv(src).head(args.top)
+    ts = stamp()
     out = []
     for _, row in df.iterrows():
         t = comps("/v1/trends", q=row["product"], days=args.days)
-        pathlib.Path("trends_sample.json").write_text(json.dumps(t, indent=2))
+        (OUT / f"trends_sample_{ts}.json").write_text(json.dumps(t, indent=2))
         sold = t.get("sold_listings")
         unsold = t.get("unsold_listings")
         st = t.get("sell_through_pct")
@@ -177,12 +194,13 @@ def cmd_validate(args):
                                "sell_through_pct": st}
         if args.active and ebay_pool.entries:
             rec["active_now"] = active_count(row["product"])
-        st_frac = (st or 0) / 100
-        rec["score"] = round(max(row["net_before_cost"], 0) * st_frac, 2)
+        rec["score"] = round(max(row["net_before_cost"], 0) * ((st or 0) / 100), 2)
         out.append(rec)
     res = pd.DataFrame(out).sort_values("score", ascending=False)
-    res.to_csv("validated.csv", index=False)
+    path = OUT / f"validated_{ts}.csv"
+    res.to_csv(path, index=False)
     print(res.drop(columns=["example"]).to_string(index=False))
+    print(f"\nSaved: {path}")
 
 
 # ---------- cli ----------
